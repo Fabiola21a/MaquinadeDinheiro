@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   Upload, Smartphone, Activity, Radio, RotateCcw,
-  Play, Pause, AlertTriangle, ChevronRight, ChevronDown, Plus, CheckCircle2, Loader2, Contact, Trash2, Pencil, Zap, RefreshCw, Globe
+  Play, Pause, AlertTriangle, ChevronRight, ChevronDown, Plus, CheckCircle2, Loader2, Contact, Trash2, Pencil, Zap, RefreshCw, Globe, Copy, Check
 } from "lucide-react";
 import { supabase } from "./lib/supabaseClient";
 
@@ -840,6 +840,23 @@ function QrConector({ instanceName, phoneNumber, onConectado, acao = "create", p
   const [pairingCode, setPairingCode] = useState(null);
   const [status, setStatus] = useState("gerando"); // gerando | aguardando | conectado | erro
   const [erro, setErro] = useState(null);
+  const [copiado, setCopiado] = useState(false);
+
+  const copiarCodigo = async () => {
+    try {
+      await navigator.clipboard.writeText(pairingCode);
+    } catch {
+      // fallback pra navegador que bloqueia a área de transferência
+      const el = document.createElement("textarea");
+      el.value = pairingCode;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand("copy");
+      document.body.removeChild(el);
+    }
+    setCopiado(true);
+    setTimeout(() => setCopiado(false), 1800);
+  };
 
   useEffect(() => {
     let cancelado = false;
@@ -903,12 +920,19 @@ function QrConector({ instanceName, phoneNumber, onConectado, acao = "create", p
       {status === "gerando" && <Spinner label={phoneNumber ? "Gerando código..." : "Gerando QR code..."} />}
       {status === "aguardando" && pairingCode && (
         <>
-          <div className="zap-mono text-[24px] tracking-[0.15em] px-4 py-2 rounded-[4px]" style={{ background: "rgba(255,255,255,0.06)", color: C.text }}>
-            {pairingCode}
+          <div className="flex items-center gap-2">
+            <div className="zap-mono text-[24px] tracking-[0.15em] px-4 py-2 rounded-[4px] select-all" style={{ background: "rgba(255,255,255,0.06)", color: C.text }}>
+              {pairingCode}
+            </div>
+            <button
+              onClick={copiarCodigo}
+              title="copiar código"
+              className="p-2 rounded-[4px]"
+              style={{ border: `1px solid ${copiado ? C.ativo : C.line}`, color: copiado ? C.ativo : C.sub }}
+            >
+              {copiado ? <Check size={15} /> : <Copy size={15} />}
+            </button>
           </div>
-          <span className="text-[11px] zap-body text-center max-w-[220px]" style={{ color: C.sub }}>
-            No WhatsApp do computador: Aparelhos conectados → Conectar com número de telefone → digite esse código · verificando a cada 4s
-          </span>
         </>
       )}
       {status === "aguardando" && !pairingCode && qrImgSrc && (
