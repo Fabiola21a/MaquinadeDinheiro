@@ -39,6 +39,7 @@ function useZapData() {
   const [nichos, setNichos] = useState([]);
   const [numeros, setNumeros] = useState([]);
   const [cobertura, setCobertura] = useState([]);
+  const [fluxosCob, setFluxosCob] = useState([]);
   const [diarias, setDiarias] = useState([]);
   const [chips, setChips] = useState([]);
   const [proxies, setProxies] = useState([]);
@@ -49,13 +50,14 @@ function useZapData() {
     if (!silencioso) setLoading(true);
     if (!silencioso) setErro(null);
     try {
-      const [n, num, cov, dia, chp, prx] = await Promise.all([
+      const [n, num, cov, dia, chp, prx, flx] = await Promise.all([
         supabase.from("zap_nichos").select("id, nome").order("nome"),
         supabase.from("zap_vw_numeros").select("*").order("instancia"),
         supabase.from("zap_vw_nichos_cobertura").select("*"),
         supabase.from("zap_vw_entradas_diarias").select("*").order("dia", { ascending: true }),
         supabase.from("zap_chips").select("*, zap_numeros(instancia, status)").order("criado_em"),
         supabase.from("zap_proxies").select("*").order("nome"),
+        supabase.from("zap_vw_fluxos_cobertura").select("*"),
       ]);
       if (n.error) throw n.error;
       if (num.error) throw num.error;
@@ -63,6 +65,8 @@ function useZapData() {
       if (dia.error) throw dia.error;
       if (chp.error) throw chp.error;
       if (prx.error) throw prx.error;
+      if (flx.error) throw flx.error;
+      setFluxosCob(flx.data ?? []);
       setProxies(prx.data ?? []);
       setNichos(n.data ?? []);
       setNumeros(num.data ?? []);
@@ -86,7 +90,7 @@ function useZapData() {
     return () => clearInterval(t);
   }, [carregar]);
 
-  return { nichos, numeros, cobertura, diarias, chips, proxies, loading, erro, recarregar: () => carregar() };
+  return { nichos, numeros, cobertura, fluxosCob, diarias, chips, proxies, loading, erro, recarregar: () => carregar() };
 }
 
 // ---------- ui bits ----------
@@ -628,9 +632,15 @@ function LogsNumeroButton({ numero }) {
   );
 }
 
-function NichoBlock({ nicho, numeros, totalCatalogo, onRecarregar }) {
+// Fluxos por categoria (sub-nichos): os grupos continuam 100% no nicho de origem; o número do fluxo
+// só entra em grupos dessa categoria e só envia os anúncios criados pra ela.
+const FLUXOS = [
+  { nome: "BR - MG", nichoNome: "BR", categoria: "Classificados MG" },
+];
+
+function NichoBlock({ nicho, numeros, totalCatalogo, onRecarregar, cobertosExtra = 0 }) {
   const [aberto, setAberto] = useState(true);
-  const cobertos = numeros.reduce((a, n) => a + n.entrou, 0);
+  const cobertos = numeros.reduce((a, n) => a + n.entrou, 0) + cobertosExtra;
   const semNumero = Math.max(totalCatalogo - cobertos, 0);
   // conta simples: quantos números o nicho precisa no total (catálogo ÷ limite
   // padrão, arredondado pra cima) menos quantos já existem — conta todos os
@@ -985,12 +995,12 @@ function MetodoConexao({ metodo, setMetodo, telefone, setTelefone }) {
   );
 }
 
-function PuxarNumeroForm({ chips, nichos, onCriado, onFechar }) {
+function PuxarNumeroForm({ chips, nichos, fluxos = [], onCriado, onFechar }) {
   const candidatos = chips.filter((c) => !c.zap_numero_id && c.nome);
   const [checando, setChecando] = useState(true);
   const [disponiveis, setDisponiveis] = useState([]);
   const [chipId, setChipId] = useState(null);
-  const [nichoId, setNichoId] = useState(nichos[0]?.id ?? null);
+  const [destino, setDestino] = useState(nichos[0] ? `n:${nichos[0].id}` : "");
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState(null);
 
@@ -1018,12 +1028,14 @@ function PuxarNumeroForm({ chips, nichos, onCriado, onFechar }) {
 
   const puxar = async () => {
     const chip = disponiveis.find((c) => c.id === chipId);
-    if (!chip || !nichoId) return;
+    if (!chip || !destino) return;
+    const fluxo = destino.startsWith("f:") ? fluxos[Number(destino.slice(2))] : null;
+    const nichoId = fluxo ? fluxo.nichoId : Number(destino.slice(2));
     setSalvando(true);
     setErro(null);
     const { data: novoNumero, error: e1 } = await supabase
       .from("zap_numeros")
-      .insert({ instancia: chip.nome, nicho_id: nichoId, status: "aquecendo" })
+      .insert({ instancia: chip.nome, nicho_id: nichoId, status: "aquecendo", ...(fluxo ? { filtro_categoria: fluxo.categoria } : {}) })
       .select()
       .single();
     if (e1) {
@@ -1073,14 +1085,15 @@ function PuxarNumeroForm({ chips, nichos, onCriado, onFechar }) {
           {disponiveis.map((c) => <option key={c.id} value={c.id} style={{ background: C.panel, color: C.text }}>{c.nome} · {c.numero}</option>)}
         </select>
         <select
-          value={nichoId ?? ""}
-          onChange={(e) => setNichoId(Number(e.target.value))}
+          value={destino}
+          onChange={(e) => setDestino(e.target.value)}
           className="px-3 py-2 rounded-[4px] text-[12px] zap-mono outline-none"
           style={{ background: "rgba(0,0,0,0.3)", border: `1px solid ${C.line}`, color: C.text }}
         >
-          {nichos.map((n) => <option key={n.id} value={n.id} style={{ background: C.panel, color: C.text }}>{n.nome}</option>)}
+          {nichos.map((n) => <option key={n.id} value={`n:${n.id}`} style={{ background: C.panel, color: C.text }}>{n.nome}</option>)}
+          {fluxos.map((f, i) => <option key={f.nome} value={`f:${i}`} style={{ background: C.panel, color: C.text }}>{f.nome}</option>)}
         </select>
-        <button onClick={puxar} disabled={salvando || !chipId || !nichoId} className="px-3 py-2 text-[12px] rounded-[4px] zap-body" style={{ background: C.ativo, color: "#06110B", opacity: salvando ? 0.6 : 1 }}>
+        <button onClick={puxar} disabled={salvando || !chipId || !destino} className="px-3 py-2 text-[12px] rounded-[4px] zap-body" style={{ background: C.ativo, color: "#06110B", opacity: salvando ? 0.6 : 1 }}>
           {salvando ? "puxando..." : "Puxar número"}
         </button>
         <button onClick={onFechar} className="text-[12px]" style={{ color: C.sub }}>cancelar</button>
@@ -1093,12 +1106,12 @@ function PuxarNumeroForm({ chips, nichos, onCriado, onFechar }) {
   );
 }
 
-function NumerosTab({ nichos, numeros, cobertura, chips, loading, onRecarregar }) {
+function NumerosTab({ nichos, numeros, cobertura, fluxosCob, chips, loading, onRecarregar }) {
   const [criando, setCriando] = useState(false);
 
   const porNicho = useMemo(() => {
     const grupos = {};
-    numeros.forEach((n) => { (grupos[n.nicho] ||= []).push(n); });
+    numeros.filter((n) => !n.filtro_categoria).forEach((n) => { (grupos[n.nicho] ||= []).push(n); });
     return grupos;
   }, [numeros]);
 
@@ -1107,6 +1120,24 @@ function NumerosTab({ nichos, numeros, cobertura, chips, loading, onRecarregar }
     cobertura.forEach((c) => { m[c.nome] = c.total_grupos; });
     return m;
   }, [cobertura]);
+
+  // números de fluxo (com filtro de categoria) não aparecem no bloco do nicho, mas contam como cobertos dele
+  const cobertosDeFluxo = useMemo(() => {
+    const m = {};
+    numeros.filter((n) => n.filtro_categoria).forEach((n) => { m[n.nicho] = (m[n.nicho] ?? 0) + n.entrou; });
+    return m;
+  }, [numeros]);
+
+  const blocosFluxo = FLUXOS.map((f) => {
+    const nicho = nichos.find((n) => n.nome === f.nichoNome);
+    const cob = fluxosCob.find((c) => c.nicho_id === nicho?.id && c.categoria === f.categoria);
+    return {
+      ...f,
+      nichoId: nicho?.id,
+      total: cob?.total_grupos ?? 0,
+      numeros: numeros.filter((n) => n.nicho === f.nichoNome && n.filtro_categoria === f.categoria),
+    };
+  }).filter((f) => f.nichoId);
 
   const nichosComNumero = Object.keys(porNicho);
   const nichosSemNumero = nichos.filter((n) => !nichosComNumero.includes(n.nome));
@@ -1120,7 +1151,7 @@ function NumerosTab({ nichos, numeros, cobertura, chips, loading, onRecarregar }
         </button>
       </div>
 
-      {criando && <PuxarNumeroForm chips={chips} nichos={nichos} onCriado={onRecarregar} onFechar={() => setCriando(false)} />}
+      {criando && <PuxarNumeroForm chips={chips} nichos={nichos} fluxos={blocosFluxo} onCriado={onRecarregar} onFechar={() => setCriando(false)} />}
 
       {loading ? (
         <Spinner />
@@ -1129,10 +1160,13 @@ function NumerosTab({ nichos, numeros, cobertura, chips, loading, onRecarregar }
       ) : (
         <>
           {nichosComNumero.map((nicho) => (
-            <NichoBlock key={nicho} nicho={nicho} numeros={porNicho[nicho]} totalCatalogo={totalPorNicho[nicho] ?? 0} onRecarregar={onRecarregar} />
+            <NichoBlock key={nicho} nicho={nicho} numeros={porNicho[nicho]} totalCatalogo={totalPorNicho[nicho] ?? 0} cobertosExtra={cobertosDeFluxo[nicho] ?? 0} onRecarregar={onRecarregar} />
           ))}
           {nichosSemNumero.map((n) => (
-            <NichoBlock key={n.id} nicho={n.nome} numeros={[]} totalCatalogo={totalPorNicho[n.nome] ?? 0} onRecarregar={onRecarregar} />
+            <NichoBlock key={n.id} nicho={n.nome} numeros={[]} totalCatalogo={totalPorNicho[n.nome] ?? 0} cobertosExtra={cobertosDeFluxo[n.nome] ?? 0} onRecarregar={onRecarregar} />
+          ))}
+          {blocosFluxo.map((f) => (
+            <NichoBlock key={f.nome} nicho={f.nome} numeros={f.numeros} totalCatalogo={f.total} onRecarregar={onRecarregar} />
           ))}
         </>
       )}
@@ -2750,7 +2784,7 @@ function tempoRelativo(iso) {
 
 export default function App() {
   const [tab, setTab] = useState("chips");
-  const { nichos, numeros, cobertura, diarias, chips, proxies, loading, erro, recarregar } = useZapData();
+  const { nichos, numeros, cobertura, fluxosCob, diarias, chips, proxies, loading, erro, recarregar } = useZapData();
 
   const Content = useMemo(() => {
     switch (tab) {
@@ -2763,9 +2797,9 @@ export default function App() {
       case "operacao":
         return <OperacaoTab nichos={nichos} />;
       default:
-        return <NumerosTab nichos={nichos} numeros={numeros} cobertura={cobertura} chips={chips} loading={loading} onRecarregar={recarregar} />;
+        return <NumerosTab nichos={nichos} numeros={numeros} cobertura={cobertura} fluxosCob={fluxosCob} chips={chips} loading={loading} onRecarregar={recarregar} />;
     }
-  }, [tab, nichos, numeros, cobertura, diarias, chips, proxies, loading, recarregar]);
+  }, [tab, nichos, numeros, cobertura, fluxosCob, diarias, chips, proxies, loading, recarregar]);
 
   return (
     <div className="min-h-screen w-full zap-body" style={{ background: C.bg, color: C.text }}>
