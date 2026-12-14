@@ -2786,10 +2786,11 @@ function tempoRelativo(iso) {
 function MensagensTab() {
   const [msgs, setMsgs] = useState([]);
   const [carregando, setCarregando] = useState(true);
-  const [filtro, setFiltro] = useState("");
+  const [numero, setNumero] = useState("");
+  const [aba, setAba] = useState("nova");
 
   const carregar = useCallback(async () => {
-    const { data } = await supabase.from("zap_mensagens").select("*").order("recebida_em", { ascending: false }).limit(300);
+    const { data } = await supabase.from("zap_mensagens").select("*").order("recebida_em", { ascending: false }).limit(500);
     setMsgs(data ?? []);
     setCarregando(false);
   }, []);
@@ -2801,42 +2802,78 @@ function MensagensTab() {
   }, [carregar]);
 
   const instancias = useMemo(() => [...new Set(msgs.map((m) => m.instancia))].sort(), [msgs]);
-  const lista = filtro ? msgs.filter((m) => m.instancia === filtro) : msgs;
-  const naoLidas = msgs.filter((m) => !m.lida).length;
+  const doNumero = numero ? msgs.filter((m) => m.instancia === numero) : msgs;
+  const cont = (st) => doNumero.filter((m) => m.status === st).length;
+  const lista = aba === "todas" ? doNumero : doNumero.filter((m) => m.status === aba);
 
-  const marcarLida = async (m) => {
-    if (m.lida) return;
-    setMsgs((arr) => arr.map((x) => (x.id === m.id ? { ...x, lida: true } : x)));
-    await supabase.from("zap_mensagens").update({ lida: true }).eq("id", m.id);
+  const marcar = async (m, status) => {
+    setMsgs((arr) => arr.map((x) => (x.id === m.id ? { ...x, status, lida: status !== "nova" } : x)));
+    await supabase.from("zap_mensagens").update({ status, lida: status !== "nova" }).eq("id", m.id);
   };
+  const marcarTodasVistas = async () => {
+    const ids = lista.filter((m) => m.status === "nova").map((m) => m.id);
+    if (ids.length === 0) return;
+    setMsgs((arr) => arr.map((x) => (ids.includes(x.id) ? { ...x, status: "vista", lida: true } : x)));
+    await supabase.from("zap_mensagens").update({ status: "vista", lida: true }).in("id", ids);
+  };
+
+  const ABAS = [
+    { id: "nova", label: "Novas" },
+    { id: "vista", label: "Vistas" },
+    { id: "respondida", label: "Respondidas" },
+    { id: "todas", label: "Todas" },
+  ];
+  const btn = { border: `1px solid ${C.line}`, color: C.sub };
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <Header title="Mensagens recebidas" sub={`Só conversas privadas · ${naoLidas} não lidas · atualiza sozinho a cada 10s`} />
-        <select value={filtro} onChange={(e) => setFiltro(e.target.value)} className="px-2 py-2 text-[12px] rounded-[4px] zap-body" style={{ background: C.panel, border: `1px solid ${C.line}`, color: C.text }}>
+      <div className="flex items-center justify-between mb-5 gap-3">
+        <Header title="Mensagens recebidas" sub="Só conversas privadas · atualiza sozinho a cada 10s" />
+        <select value={numero} onChange={(e) => setNumero(e.target.value)} className="px-2 py-2 text-[12px] rounded-[4px] zap-body shrink-0" style={{ background: C.panel, border: `1px solid ${C.line}`, color: C.text }}>
           <option value="">Todos os números</option>
           {instancias.map((i) => <option key={i} value={i}>{i}</option>)}
         </select>
       </div>
+
+      <div className="flex items-center gap-2 mb-4">
+        {ABAS.map((a) => {
+          const ativa = aba === a.id;
+          const n = a.id === "todas" ? doNumero.length : cont(a.id);
+          return (
+            <button key={a.id} onClick={() => setAba(a.id)} className="px-3 py-1.5 rounded-[4px] text-[12px] zap-mono uppercase" style={{ border: `1px solid ${ativa ? C.ativo : C.line}`, background: ativa ? "rgba(53,196,138,0.1)" : "transparent", color: ativa ? C.ativo : C.sub }}>
+              {a.label} {n}
+            </button>
+          );
+        })}
+        {aba === "nova" && cont("nova") > 0 && (
+          <button onClick={marcarTodasVistas} className="ml-auto px-3 py-1.5 rounded-[4px] text-[12px] zap-body" style={btn}>Marcar todas como vistas</button>
+        )}
+      </div>
+
       {carregando ? (
         <Spinner />
       ) : lista.length === 0 ? (
-        <EmptyState titulo="Nenhuma mensagem ainda" sub="Quando alguém mandar mensagem no privado de um número monitorado, ela aparece aqui." />
+        <EmptyState titulo={aba === "nova" ? "Nenhuma mensagem nova" : "Nada por aqui"} sub="Quando alguém mandar mensagem no privado de um número, ela aparece aqui." />
       ) : (
         <Card className="max-w-[820px]">
           <div className="flex flex-col">
             {lista.map((m) => (
-              <button key={m.id} onClick={() => marcarLida(m)} className="text-left px-4 py-3 transition-colors" style={{ borderBottom: `1px solid ${C.line}`, background: m.lida ? "transparent" : "rgba(53,196,138,0.05)" }}>
+              <div key={m.id} className="px-4 py-3" style={{ borderBottom: `1px solid ${C.line}`, background: m.status === "nova" ? "rgba(53,196,138,0.05)" : "transparent" }}>
                 <div className="flex items-center justify-between gap-3">
                   <div className="text-[13px]" style={{ color: C.text }}>
-                    {!m.lida && <span className="inline-block w-1.5 h-1.5 rounded-full mr-2" style={{ background: C.ativo }} />}
+                    {m.status === "nova" && <span className="inline-block w-1.5 h-1.5 rounded-full mr-2" style={{ background: C.ativo }} />}
                     {m.nome || "Sem nome"} <span className="zap-mono text-[11px]" style={{ color: C.sub }}>+{m.telefone ?? "?"}</span>
                   </div>
                   <div className="zap-mono text-[10px] uppercase shrink-0" style={{ color: C.sub }}>{m.instancia} · {tempoRelativo(m.recebida_em)}</div>
                 </div>
-                <div className="text-[13px] mt-1" style={{ color: m.texto ? C.text : C.sub }}>{m.texto || `[${m.tipo}]`}</div>
-              </button>
+                <div className="text-[13px] mt-1 whitespace-pre-wrap break-words" style={{ color: m.texto ? C.text : C.sub }}>{m.texto || `[${m.tipo}]`}</div>
+                <div className="flex items-center gap-2 mt-2">
+                  {m.status !== "vista" && <button onClick={() => marcar(m, "vista")} className="px-2.5 py-1 text-[11px] rounded-[4px] zap-body" style={btn}>Visto</button>}
+                  {m.status !== "respondida" && <button onClick={() => marcar(m, "respondida")} className="px-2.5 py-1 text-[11px] rounded-[4px] zap-body" style={btn}>Respondido</button>}
+                  {m.status !== "nova" && <button onClick={() => marcar(m, "nova")} className="px-2.5 py-1 text-[11px] rounded-[4px] zap-body" style={btn}>Voltar p/ nova</button>}
+                  {m.status !== "nova" && <span className="zap-mono text-[10px] uppercase" style={{ color: m.status === "respondida" ? C.ativo : C.sub }}>{m.status}</span>}
+                </div>
+              </div>
             ))}
           </div>
         </Card>
