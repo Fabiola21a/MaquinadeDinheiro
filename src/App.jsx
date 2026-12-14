@@ -2373,7 +2373,7 @@ function OperacaoTab({ nichos }) {
                   ))}
                 </div>
               )}
-              <DetalhesPorNumero execucaoId={exec.id} nichoId={exec.nicho_id} />
+              <DetalhesPorNumero execucaoId={exec.id} nichoId={exec.nicho_id} categoria={exec.categoria ?? null} />
             </Card>
           ))}
         </div>
@@ -2638,7 +2638,7 @@ function HistoricoNumero({ execucaoId, numeroId, onFechar }) {
   );
 }
 
-function DetalhesPorNumero({ execucaoId, nichoId }) {
+function DetalhesPorNumero({ execucaoId, nichoId, categoria = null }) {
   const [linhas, setLinhas] = useState(null);
   const [historicoAberto, setHistoricoAberto] = useState(null);
   const [conexoes, setConexoes] = useState({}); // instancia -> 'open' | outro estado | 'erro'
@@ -2648,7 +2648,9 @@ function DetalhesPorNumero({ execucaoId, nichoId }) {
       .from("zap_numeros")
       .select("id, instancia, status, disparo_proxima_acao, disparo_msgs_lote")
       .eq("nicho_id", nichoId)
-      .or("status.eq.ativo,status.eq.cheio,and(status.eq.pausado,envia_pausado.eq.true)");
+      .or("status.eq.ativo,status.eq.cheio,and(status.eq.pausado,envia_pausado.eq.true)")
+      // fluxo por categoria: o anúncio só mostra os números do mesmo fluxo (sem categoria = números sem filtro)
+      .filter("filtro_categoria", categoria ? "eq" : "is", categoria ?? null);
 
     const { data: estados } = await supabase
       .from("zap_disparo_estado")
