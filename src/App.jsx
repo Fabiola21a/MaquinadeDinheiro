@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   Upload, Smartphone, Activity, Radio, RotateCcw,
-  Play, Pause, AlertTriangle, ChevronRight, ChevronDown, Plus, CheckCircle2, Loader2, Contact, Trash2, Pencil, Zap, RefreshCw, Globe, Copy, Check
+  Play, Pause, AlertTriangle, ChevronRight, ChevronDown, Plus, CheckCircle2, Loader2, Contact, Trash2, Pencil, Zap, RefreshCw, Globe, Copy, Check, MessageCircle
 } from "lucide-react";
 import { supabase } from "./lib/supabaseClient";
 
@@ -315,6 +315,7 @@ function Nav({ tab, setTab }) {
     { id: "numeros", label: "Progresso de entrada", icon: Activity, n: "03" },
     { id: "operacao", label: "Operação", icon: Radio, n: "04" },
     { id: "proxies", label: "Proxies", icon: Globe, n: "05" },
+    { id: "mensagens", label: "Mensagens recebidas", icon: MessageCircle, n: "06" },
   ];
   return (
     <div className="w-[236px] shrink-0 pr-5" style={{ borderRight: `1px solid ${C.line}` }}>
@@ -2782,6 +2783,68 @@ function tempoRelativo(iso) {
   return new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+function MensagensTab() {
+  const [msgs, setMsgs] = useState([]);
+  const [carregando, setCarregando] = useState(true);
+  const [filtro, setFiltro] = useState("");
+
+  const carregar = useCallback(async () => {
+    const { data } = await supabase.from("zap_mensagens").select("*").order("recebida_em", { ascending: false }).limit(300);
+    setMsgs(data ?? []);
+    setCarregando(false);
+  }, []);
+
+  useEffect(() => {
+    carregar();
+    const t = setInterval(() => { if (document.visibilityState === "visible") carregar(); }, 10000);
+    return () => clearInterval(t);
+  }, [carregar]);
+
+  const instancias = useMemo(() => [...new Set(msgs.map((m) => m.instancia))].sort(), [msgs]);
+  const lista = filtro ? msgs.filter((m) => m.instancia === filtro) : msgs;
+  const naoLidas = msgs.filter((m) => !m.lida).length;
+
+  const marcarLida = async (m) => {
+    if (m.lida) return;
+    setMsgs((arr) => arr.map((x) => (x.id === m.id ? { ...x, lida: true } : x)));
+    await supabase.from("zap_mensagens").update({ lida: true }).eq("id", m.id);
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <Header title="Mensagens recebidas" sub={`Só conversas privadas · ${naoLidas} não lidas · atualiza sozinho a cada 10s`} />
+        <select value={filtro} onChange={(e) => setFiltro(e.target.value)} className="px-2 py-2 text-[12px] rounded-[4px] zap-body" style={{ background: C.panel, border: `1px solid ${C.line}`, color: C.text }}>
+          <option value="">Todos os números</option>
+          {instancias.map((i) => <option key={i} value={i}>{i}</option>)}
+        </select>
+      </div>
+      {carregando ? (
+        <Spinner />
+      ) : lista.length === 0 ? (
+        <EmptyState titulo="Nenhuma mensagem ainda" sub="Quando alguém mandar mensagem no privado de um número monitorado, ela aparece aqui." />
+      ) : (
+        <Card className="max-w-[820px]">
+          <div className="flex flex-col">
+            {lista.map((m) => (
+              <button key={m.id} onClick={() => marcarLida(m)} className="text-left px-4 py-3 transition-colors" style={{ borderBottom: `1px solid ${C.line}`, background: m.lida ? "transparent" : "rgba(53,196,138,0.05)" }}>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="text-[13px]" style={{ color: C.text }}>
+                    {!m.lida && <span className="inline-block w-1.5 h-1.5 rounded-full mr-2" style={{ background: C.ativo }} />}
+                    {m.nome || "Sem nome"} <span className="zap-mono text-[11px]" style={{ color: C.sub }}>+{m.telefone ?? "?"}</span>
+                  </div>
+                  <div className="zap-mono text-[10px] uppercase shrink-0" style={{ color: C.sub }}>{m.instancia} · {tempoRelativo(m.recebida_em)}</div>
+                </div>
+                <div className="text-[13px] mt-1" style={{ color: m.texto ? C.text : C.sub }}>{m.texto || `[${m.tipo}]`}</div>
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [tab, setTab] = useState("chips");
   const { nichos, numeros, cobertura, fluxosCob, diarias, chips, proxies, loading, erro, recarregar } = useZapData();
@@ -2796,6 +2859,8 @@ export default function App() {
         return <ProxiesTab proxies={proxies} chips={chips} loading={loading} onRecarregar={recarregar} />;
       case "operacao":
         return <OperacaoTab nichos={nichos} />;
+      case "mensagens":
+        return <MensagensTab />;
       default:
         return <NumerosTab nichos={nichos} numeros={numeros} cobertura={cobertura} fluxosCob={fluxosCob} chips={chips} loading={loading} onRecarregar={recarregar} />;
     }
